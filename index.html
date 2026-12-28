@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuroAtlas: a map of what has been measured in the brain</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="pre">
+<canvas id="gl" aria-label="3D map of brain records. Drag to orbit, scroll to zoom, click a star for its evidence."></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="reticle" hidden></div>
+<div id="tip" hidden></div>
+
+<header class="bar tl">
+  <div class="pill brand"><span class="logo">NEURO<b>ATLAS</b></span><span id="counts" class="dim"></span></div>
+</header>
+
+<nav class="bar tr" aria-label="Tools">
+  <div class="pill group">
+    <button id="btn-search" type="button">Search <kbd>⌘K</kbd></button>
+    <span class="sep"></span>
+    <button id="btn-layers" type="button" aria-expanded="false">Layers</button>
+    <span class="sep"></span>
+    <button id="btn-gaps" type="button">Gap map</button>
+    <span class="sep"></span>
+    <a class="navlink" href="data/sources.html">Sources</a>
+  </div>
+  <button id="btn-journey" class="pill solid" type="button">Journey</button>
+</nav>
+
+<aside id="systems" class="systems" aria-label="Coordinate systems"></aside>
+
+<section id="layers-panel" class="panel pop" hidden aria-label="Layers">
+  <div class="panel-head"><h2>Layers</h2>
+    <div class="seg" role="group" aria-label="Star colors">
+      <button id="mode-flag" type="button" class="on">Evidence colors</button>
+      <button id="mode-source" type="button">Source colors</button>
+    </div>
+  </div>
+  <div id="legend" class="legend"></div>
+  <div id="layer-list" class="layer-list"></div>
+</section>
+
+<aside id="evidence" class="panel drawer" hidden aria-label="Evidence">
+  <button class="close" id="ev-close" type="button" aria-label="Close evidence panel">×</button>
+  <div id="ev-body"></div>
+</aside>
+
+<section id="journey" class="panel journey" hidden aria-live="polite">
+  <div id="j-step" class="eyebrow"></div>
+  <h2 id="j-title"></h2>
+  <p id="j-text"></p>
+  <div class="row">
+    <button id="j-prev" type="button">Back</button>
+    <button id="j-next" type="button" class="solid">Next</button>
+    <button id="j-end" type="button" class="ghost">End</button>
+  </div>
+</section>
+
+<footer class="dock">
+  <div id="caption" class="caption"></div>
+  <div class="timebar pill" id="timebar" hidden>
+    <button id="t-play" type="button" aria-label="Play recorded activity">▶</button>
+    <div class="t-main">
+      <div class="t-meta"><span id="t-label">Time</span><span id="t-clock" class="mono"></span></div>
+      <div class="t-track"><div id="t-bands" class="t-bands"></div>
+        <input id="t-range" type="range" min="0" max="1" value="0" step="1" aria-label="Recording time">
+      </div>
+    </div>
+    <button id="t-go" type="button" class="ghost">Go to recording</button>
+  </div>
+  <div class="rail pill" id="rail" role="tablist" aria-label="Scale"></div>
+</footer>
+
+<section id="gapmap" class="sheet" hidden aria-label="Gap map">
+  <div class="sheet-inner">
+    <button class="close" id="gap-close" type="button" aria-label="Close gap map">×</button>
+    <h2>Gap map</h2>
+    <p class="dim" id="gap-sub"></p>
+    <div id="gap-legend" class="legend"></div>
+    <div id="gap-grid" class="gap-grid"></div>
+    <div id="gap-detail" class="gap-detail"></div>
+    <div class="cols">
+      <div><h3>Does not exist</h3><div id="gap-list"></div></div>
+      <div><h3>Open questions</h3><div id="unk-list"></div></div>
+      <div><h3>Sources that disagree</h3><div id="con-list"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="search" class="palette" hidden aria-label="Search">
+  <input id="q" type="search" placeholder="Search regions, samples, systems" autocomplete="off" spellcheck="false">
+  <div id="results"></div>
+</section>
+
+<section id="intro" class="intro">
+  <h1>NEURO<b>ATLAS</b></h1>
+  <p class="lede">A map of what has actually been measured in the brain, from a whole brain down to single atoms.</p>
+  <p class="dim" id="intro-facts"></p>
+  <div class="row center">
+    <button id="intro-start" type="button" class="solid big">Start the journey</button>
+    <button id="intro-skip" type="button" class="big">Skip to explorer</button>
+  </div>
+  <p class="fine">Every star is a record with a source. There are no decorative stars. Dark space is where nothing has been measured or nothing has been ingested yet.</p>
+</section>
+
+<div id="fatal" class="fatal" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
