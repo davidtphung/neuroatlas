@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuroAtlas: a map of what has been measured in the brain</title>
+<meta name="description" content="A map of what has actually been measured in the brain, from a whole brain down to single atoms. Every star is a record with a source, a method and a flag.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NeuroAtlas: a map of what has been measured in the brain">
+<meta property="og:description" content="Every star is a record with a source, a method and a flag: measured, predicted, modeled or gap. Research and noncommercial use.">
+<meta property="og:url" content="https://sere.davidtphung.com/neuroatlas/">
+<meta property="og:image" content="https://sere.davidtphung.com/neuroatlas/data/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05070b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="pre">
@@ -23,6 +34,8 @@
     <button id="btn-layers" type="button" aria-expanded="false">Layers</button>
     <span class="sep"></span>
     <button id="btn-gaps" type="button">Gap map</button>
+    <span class="sep"></span>
+    <button id="btn-structure" type="button">Data structure</button>
     <span class="sep"></span>
     <a class="navlink" href="data/sources.html">Sources</a>
   </div>
@@ -68,10 +81,24 @@
         <input id="t-range" type="range" min="0" max="1" value="0" step="1" aria-label="Recording time">
       </div>
     </div>
+    <div class="seg" id="t-mode" role="group" aria-label="What the stars show" hidden>
+      <button type="button" data-m="measured" class="on" aria-pressed="true">Recorded</button>
+      <button type="button" data-m="predicted" aria-pressed="false">Forecast</button>
+      <button type="button" data-m="error" aria-pressed="false">Gap</button>
+    </div>
     <button id="t-go" type="button" class="ghost">Go to recording</button>
   </div>
   <div class="rail pill" id="rail" role="tablist" aria-label="Scale"></div>
 </footer>
+
+<section id="structure" class="sheet" hidden aria-label="Data structure">
+  <div class="sheet-inner">
+    <button class="close" id="st-close" type="button" aria-label="Close data structure">×</button>
+    <h2>Data structure</h2>
+    <p class="dim" id="st-sub"></p>
+    <div id="st-body"></div>
+  </div>
+</section>
 
 <section id="gapmap" class="sheet" hidden aria-label="Gap map">
   <div class="sheet-inner">

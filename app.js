@@ -333,7 +333,8 @@ function starLabel(L, i) {
   if (L.kind === 'voxel' && L.rid) return `Atlas voxel in region ${L.rid[i]}`;
   if (L.kind === 'voxel') return `Voxel ${L.vox[i * 3]}, ${L.vox[i * 3 + 1]}, ${L.vox[i * 3 + 2]}: stain value ${L.stain[i]} of 255 (lower is denser)`;
   if (L.kind === 'atom') return `Residue ${i + 1}: ${L.bname} ${L.bval[i]}`;
-  if (L.kind === 'activity') return `Neuron trace ${i}`;
+  if (L.kind === 'activity') return `Neuron trace ${L.rid ? L.rid[i] : i}`;
+  if (L.label_template) return L.label_template.replace('{}', L.rid ? L.rid[i] : i + 1);
   if (L.kind === 'synapse') return `Synapse, detector confidence ${(L.val[i] / 255).toFixed(2)}`;
   return L.label;
 }
@@ -428,7 +429,14 @@ async function loadActivity() {
   const m = A.activity; if (!m) return;
   const bytes = await loadBytes('activity', 'data/' + m.file);
   if (bytes.length !== m.frames * m.neurons) { console.warn('activity size mismatch'); return; }
-  activity = { bytes, meta: m, frame: 0, playing: false, last: 0, L: LAYERS.find((L) => L.id === m.layer), out: new Uint8Array(m.neurons) };
+  let pred = null;
+  if (m.pred_file) { try { pred = await loadBytes('activity-pred', 'data/' + m.pred_file); } catch (e) { pred = null; } if (pred && pred.length !== bytes.length) pred = null; }
+  activity = { bytes, pred, mode: 'measured', meta: m, frame: 0, playing: false, last: 0, L: LAYERS.find((L) => L.id === m.layer), out: new Uint8Array(m.neurons) };
+  const seg = $('t-mode');
+  if (pred && m.forecast && seg) {
+    seg.hidden = false;
+    for (const b of seg.children) b.addEventListener('click', () => setActivityMode(b.dataset.m));
+  }
   const zero = (0 - m.quantization.lo) / (m.quantization.hi - m.quantization.lo) * 255;
   activity.zero = zero;
   $('timebar').hidden = false; const r = $('t-range'); r.max = m.frames - 1;
@@ -439,17 +447,35 @@ async function loadActivity() {
   $('t-go').addEventListener('click', () => setScale('T', true));
   setFrame(0);
 }
+function setActivityMode(mode) {
+  if (!activity || !activity.pred) return;
+  activity.mode = mode;
+  for (const b of $('t-mode').children) { const on = b.dataset.m === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  // the stars change flag with what they show: the recording is MEASURED, a forecast or its error is PREDICTED
+  const L = activity.L; L.flag = mode === 'measured' ? 'MEASURED' : 'PREDICTED';
+  gl.bindBuffer(gl.ARRAY_BUFFER, L.colBuf); gl.bufferData(gl.ARRAY_BUFFER, layerColors(L), gl.STATIC_DRAW);
+  setFrame(activity.frame); renderCaption();
+  if (selected && selected.L === L) select(L, selected.i);
+}
 function setFrame(f) {
   if (!activity) return; const m = activity.meta; f = Math.max(0, Math.min(m.frames - 1, f | 0)); activity.frame = f;
-  const src = activity.bytes, out = activity.out, o = f * m.neurons, z = activity.zero, top = (0.6 / (m.quantization.hi - m.quantization.lo)) * 255;
-  // display mapping: square root of dF/F from 0 to 0.6, so small changes stay visible
-  for (let i = 0; i < m.neurons; i++) { const u = (src[o + i] - z) / top; out[i] = 20 + 235 * Math.sqrt(u < 0 ? 0 : u > 1 ? 1 : u); }
+  const out = activity.out, o = f * m.neurons, z = activity.zero, perUnit = 255 / (m.quantization.hi - m.quantization.lo);
+  const mode = activity.mode, has = mode === 'measured' || !!m.forecast.frame_has_forecast[f];
+  // display mapping: square root of dF/F from 0 to 0.6 (0 to 0.3 for the error view), so small changes stay visible
+  if (!has) out.fill(10);
+  else if (mode === 'error') { const top = 0.3 * perUnit, a = activity.bytes, b = activity.pred; for (let i = 0; i < m.neurons; i++) { const u = Math.abs(a[o + i] - b[o + i]) / top; out[i] = 14 + 241 * Math.sqrt(u > 1 ? 1 : u); } }
+  else { const src = mode === 'predicted' ? activity.pred : activity.bytes, top = 0.6 * perUnit; for (let i = 0; i < m.neurons; i++) { const u = (src[o + i] - z) / top; out[i] = 20 + 235 * Math.sqrt(u < 0 ? 0 : u > 1 ? 1 : u); } }
   gl.bindBuffer(gl.ARRAY_BUFFER, activity.L.valBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, out);
   const step = f * m.frame_stride, sec = step * m.sampling_period_seconds;
   const c = m.conditions.find((c) => step >= c.start && step < c.end);
   $('t-range').value = f;
   $('t-clock').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')} of ${Math.round(m.timesteps_total * m.sampling_period_seconds / 60)} min`;
-  $('t-label').textContent = `MEASURED calcium fluorescence, one larval zebrafish · stimulus: ${c ? c.name : 'none'}${c && c.held_out ? ' (held out in the forecast test)' : ''}`;
+  const stim = ` · stimulus: ${c ? c.name : 'none'}${c && c.held_out ? ' (held out in the forecast test)' : ''}`;
+  const lead = m.forecast ? `${Math.round(m.forecast.lead_seconds)} s` : '';
+  $('t-label').textContent = !has ? `No forecast here: it needs ${lead} of earlier recording in the same stimulus${stim}`
+    : mode === 'predicted' ? `PREDICTED ${lead} earlier by the mean baseline, one larval zebrafish${stim}`
+    : mode === 'error' ? `PREDICTED error: gap between the recording and its ${lead} forecast${stim}`
+    : `MEASURED calcium fluorescence, one larval zebrafish${stim}`;
   if (selected && selected.L === activity.L) drawTrace();
 }
 function togglePlay() { if (!activity) return; activity.playing = !activity.playing; $('t-play').textContent = activity.playing ? '❚❚' : '▶'; $('t-play').setAttribute('aria-label', activity.playing ? 'Pause' : 'Play recorded activity'); }
@@ -514,7 +540,7 @@ async function select(L, i) {
   try { data = await fetchRecord(id); if (!data) err = 'not found'; } catch (e) { err = 'The evidence for this record could not be loaded.'; }
   if (!selected || selected.L !== L || selected.i !== i) return;
   body.replaceChildren(...head);
-  if (L.kind === 'activity') { body.append(h('h3', {}, 'Recorded trace'), h('canvas', { class: 'trace', id: 'trace' }), h('p', { class: 'dim' }, 'dF/F for this neuron across the session, every 4th timestep. The white line is the scrubber. In the scene, brightness follows the square root of dF/F between 0 and 0.6. Fluorescence is a slow, indirect proxy for firing.')); drawTrace(); }
+  if (L.kind === 'activity') { body.append(h('h3', {}, 'Recorded trace'), h('canvas', { class: 'trace', id: 'trace' }), h('p', { class: 'dim' }, 'dF/F for this neuron across the session, every 4th timestep. Blue is the recording. Amber is the forecast, broken where none exists. The white line is the scrubber. In the scene, brightness follows the square root of dF/F between 0 and 0.6. Fluorescence is a slow, indirect proxy for firing.')); drawTrace(); }
   if (err) { body.append(h('div', { class: 'callout gap' }, err)); return; }
   if (data.experiment) return renderExperiment(body, data);
   const rec = data.record;
@@ -566,6 +592,14 @@ function renderExperiment(body, data) {
   body.append(h('h3', {}, 'Experiment'), kv([['id', e.experiment_id], ['trace index', data.trace_index], ['species', e.species], ['scale', e.scale], ['measurement', d.measurement]]),
     h('h3', {}, 'Flags'), kv(Object.entries(e.flags || {}).map(([k, v]) => [k.replaceAll('_', ' '), v])),
     h('div', { class: 'callout warn' }, A.activity.forecast_note),
+    ...(A.activity.forecast && selected ? [h('h3', {}, 'Forecast for this neuron'), kv([
+      ['baseline', A.activity.forecast.baseline], ['definition', A.activity.forecast.definition],
+      ['lead', `${A.activity.forecast.lead_steps} steps, ${A.activity.forecast.lead_seconds} s`],
+      ['this neuron: mean absolute error', selected.L.mae ? `${selected.L.mae[selected.i]} dF/F · PREDICTED` : null],
+      ['all drawn neurons', `mean ${A.activity.forecast.per_neuron_mae.mean.toFixed(4)}, median ${A.activity.forecast.per_neuron_mae.median.toFixed(4)}, range ${A.activity.forecast.per_neuron_mae.min.toFixed(4)} to ${A.activity.forecast.per_neuron_mae.max.toFixed(4)}`],
+      ['what the error is', A.activity.forecast.per_neuron_mae.definition],
+      ['check', `${A.activity.forecast.check.what}: largest gap from cycle 1 is ${A.activity.forecast.check.max_abs_gap.toExponential(1)} (${A.activity.forecast.check.passes ? 'passes' : 'FAILS'})`],
+      ['where a forecast exists', A.activity.forecast.exists_where], ['log', A.activity.forecast.experiment]])] : []),
     h('h3', {}, 'Provenance'), kv([['dataset', d.registry_id], ['source', link(d.url)], ['license', d.license], ['version', d.version], ['format', d.format], ['metadata sha256', d.metadata_sha256 ? h('span', { class: 'mono' }, d.metadata_sha256.slice(0, 16) + '…') : null], ['log', A.activity.experiment]]));
   if (Array.isArray(e.caveats)) body.append(h('h3', {}, 'Caveats'), h('ul', {}, e.caveats.slice(0, 6).map((c) => h('li', {}, typeof c === 'string' ? c : JSON.stringify(c)))));
 }
@@ -574,7 +608,17 @@ function drawTrace() {
   const w = (c.width = c.clientWidth * 2), ht = (c.height = c.clientHeight * 2), g = c.getContext('2d'), m = activity.meta, i = selected.i;
   g.clearRect(0, 0, w, ht); g.strokeStyle = 'rgba(184,220,255,.9)'; g.lineWidth = 1.5; g.beginPath();
   for (let f = 0; f < m.frames; f++) { const y = ht - 6 - (activity.bytes[f * m.neurons + i] / 255) * (ht - 12); f ? g.lineTo((f / m.frames) * w, y) : g.moveTo(0, y); }
-  g.stroke(); g.fillStyle = '#fff'; g.fillRect((activity.frame / m.frames) * w, 0, 2, ht);
+  g.stroke();
+  if (activity.pred && m.forecast) {   // the forecast in amber, broken where none exists
+    g.strokeStyle = 'rgba(255,190,90,.85)'; g.lineWidth = 1.2; g.beginPath(); let pen = false;
+    for (let f = 0; f < m.frames; f++) {
+      if (!m.forecast.frame_has_forecast[f]) { pen = false; continue; }
+      const y = ht - 6 - (activity.pred[f * m.neurons + i] / 255) * (ht - 12), x = (f / m.frames) * w;
+      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+    }
+    g.stroke();
+  }
+  g.fillStyle = '#fff'; g.fillRect((activity.frame / m.frames) * w, 0, 2, ht);
 }
 
 // ------------------------------------------------------------------ layers panel
@@ -651,6 +695,63 @@ $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') chooseResult(resSel);
 });
 
+// ------------------------------------------------------------------ data structure view
+function findStar(id) { for (const L of LAYERS) { const i = L.ids ? L.ids.indexOf(id) : L.record === id ? 0 : -1; if (i >= 0) return { L, i }; } return null; }
+function buildStructure() {
+  const S = A.structure; if (!S) { $('btn-structure').hidden = true; return; }
+  const total = S.record_types.reduce((a, r) => a + r.count, 0);
+  $('st-sub').textContent = `Schema v${S.schema_version}. ${fmtN(total)} records from ${Object.keys(S.counts.dataset || {}).length} sources share one shape, so a mouse cell, a human region and a zebrafish recording can be searched, compared and checked the same way.`;
+  const body = $('st-body'); body.replaceChildren();
+  body.append(h('h3', {}, 'What every value carries'),
+    h('div', { class: 'st-env' }, S.envelope.map(([k, v]) => h('div', { class: 'st-card' }, h('b', {}, k), h('span', {}, v)))));
+  const detail = h('div', { class: 'st-detail' });
+  const show = (r) => {
+    for (const b of cards.children) b.classList.toggle('on', b.dataset.t === r.type);
+    const ex = r.example, hit = ex ? findStar(ex.id) : null;
+    detail.replaceChildren(
+      h('div', { class: 'st-fields' },
+        h('div', {}, h('h3', {}, 'Always present'), h('div', { class: 'st-chips' }, r.required.map((f) => h('span', { class: 'tag' }, f)))),
+        h('div', {}, h('h3', {}, 'When it applies'), h('div', { class: 'st-chips' }, r.optional.map((f) => h('span', { class: 'tag dimtag' }, f))))),
+      ex ? h('h3', {}, 'A real record of this type') : null,
+      ex ? h('div', { class: 'st-ex' }, h('span', { class: 'mono' }, ex.id), ex.flag ? h('span', { class: 'tag flag ' + ex.flag }, ex.flag) : null,
+        hit ? h('button', { type: 'button', onclick: () => { $('structure').hidden = true; flyToSystem(hit.L.system); select(hit.L, hit.i); } }, 'Show it in the map') : null) : null,
+      ex ? h('pre', { class: 'st-json', tabindex: '0' }, JSON.stringify(ex, null, 2)) : h('p', { class: 'dim' }, 'No record of this type yet.'));
+  };
+  const cards = h('div', { class: 'st-types' }, S.record_types.map((r) => h('button', { type: 'button', class: 'st-card st-type', 'data-t': r.type, onclick: () => show(r) },
+    h('b', {}, r.type), h('span', { class: 'mono' }, fmtN(r.count)), h('span', {}, r.purpose))));
+  body.append(h('h3', {}, 'Six record types'), cards, detail);
+  show(S.record_types[0]);
+
+  body.append(h('h3', {}, 'How records point at each other'),
+    h('div', { class: 'st-links' }, S.links.map(([from, via, to, why]) => h('div', { class: 'st-link' }, h('b', {}, from), h('span', { class: 'mono via' }, via + ' →'), h('b', {}, to), h('span', { class: 'dim' }, why)))));
+
+  const ent = S.record_types.find((r) => r.type === 'entity')?.example, uri = ent?.address?.uri;
+  if (uri) {
+    const m = /^na:\/\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(uri);
+    if (m) body.append(h('h3', {}, 'An address'),
+      h('div', { class: 'st-uri' }, h('span', { class: 'mono dim' }, 'na://'),
+        [['species', m[1], 'NCBI taxon number'], ['space', m[2], 'coordinate system'], ['scale', m[3], 'L0 to L7'], ['locator', m[4], 'the thing inside that space']].map(([k, v, why], i) =>
+          h('span', { class: 'st-seg' }, i ? h('span', { class: 'mono dim' }, '/') : null, h('span', { class: 'st-part' }, h('span', { class: 'mono' }, v), h('small', {}, `${k}: ${why}`))))),
+      h('p', { class: 'dim' }, 'Two records are in the same place only if species, space and scale all match, or a transform record joins their spaces.'));
+  }
+
+  const flagRow = (f) => h('span', { class: 'chip ' + f }, h('span', { class: 'dot' }), f);
+  const mk = h('table', { class: 'st-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'How a value was made'), h('th', {}, 'Flags it may carry'))),
+    h('tbody', {}, Object.entries(S.flags_by_method_kind).map(([k, fs]) => h('tr', {}, h('td', { class: 'mono' }, k.replaceAll('_', ' ')), h('td', {}, fs.map(flagRow))))));
+  const cnt = (obj) => h('div', { class: 'st-chips' }, Object.entries(obj || {}).map(([k, n]) => h('span', { class: 'tag' }, `${k} ${fmtN(n)}`)));
+  body.append(h('div', { class: 'cols' },
+    h('div', {}, h('h3', {}, 'The method decides the flag'), mk, h('p', { class: 'dim' }, 'The validator rejects a record whose flag its method cannot produce. A model output can never be stored as MEASURED.')),
+    h('div', {}, h('h3', {}, 'Flags over all values'), cnt(S.counts.value_flag), h('h3', {}, 'Flags over records'), cnt(S.counts.record_flag),
+      h('h3', {}, 'Kinds of thing'), cnt(S.counts.entity_type), h('h3', {}, 'Kinds of relation'), cnt(S.counts.edge_type),
+      h('h3', {}, 'Why something can be a GAP'), h('div', { class: 'st-chips' }, S.gap_reasons.map((g) => h('span', { class: 'tag dimtag' }, g.replaceAll('_', ' ').toLowerCase()))))));
+
+  const linkText = { identity: 'root frame for its species', transform: 'transform record exists', not_spatial: 'not a place in a brain', gap: 'no transform known', available_not_ingested: 'transform exists, not ingested' };
+  body.append(h('h3', {}, 'Coordinate spaces'),
+    h('table', { class: 'st-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Space'), h('th', {}, 'Unit'), h('th', {}, 'Link to the species root frame'))),
+      h('tbody', {}, S.spaces.map((s) => h('tr', {}, h('td', {}, s.label, h('div', { class: 'mono dim' }, s.id)), h('td', { class: 'mono' }, s.unit || ''),
+        h('td', { class: s.link === 'gap' ? 'GAP' : '' }, linkText[s.link] || s.link || 'not stated'))))));
+}
+
 // ------------------------------------------------------------------ journey
 let J = [], jAt = -1;
 function buildJourney() {
@@ -666,7 +767,7 @@ function buildJourney() {
     { t: 'A modeled mouse brain', s: 'L1', sys: 'mouse', x: `The mouse atlas is a population average with ${fmtN(n('mouse-regions'))} placed regions. It is violet because it is a convention, not a measurement of one animal. Switch Layers to source colors to see the atlas's own palette.` },
     { t: 'Measured wiring', s: 'L2', sys: 'mouse', x: `${fmtN(n('mouse-injections-L2'))} tracer injections, one mouse each, with ${fmtN(ln('mouse-projections-L2'))} measured projections. A line joins an injection site to a region where signal was found. It is not the path of an axon. Click an injection to light its projections.` },
     { t: 'Single cells', s: 'L4', sys: 'mouse', x: `${fmtN(n('mouse-cells'))} mouse neurons recorded one at a time, drawn at their published soma coordinates. Click one for its measured electrical properties. The ${fmtN(n('human-cells'))} human cells in the same dataset have no coordinates. They sit on a shell around the human atlas, each joined by a line to the structure it was recorded in.` },
-    { t: 'A brain in time', s: 'T', sys: 'zapbench', play: true, x: A.activity ? `${fmtN(A.activity.neurons)} of ${fmtN(A.activity.neurons_total)} neurons from one larval zebrafish, glowing with recorded calcium fluorescence across about ${Math.round(A.activity.timesteps_total * A.activity.sampling_period_seconds / 60)} minutes. Positions are not ingested, so the layout is by index. This is a measurement of light, not of thought.` : 'No recording is on disk.' },
+    { t: 'A brain in time', s: 'T', sys: 'zapbench', play: true, x: A.activity ? `One larval zebrafish, about ${Math.round(A.activity.timesteps_total * A.activity.sampling_period_seconds / 60)} minutes of recording. The faint amber stars are all ${fmtN(A.activity.neurons_total)} putative neurons at the positions an automated segmentation gives them. ${fmtN(A.activity.neurons)} of them glow with their recorded calcium fluorescence. Use Recorded, Forecast and Gap on the time bar to compare the recording with a simple forecast made ${Math.round(A.activity.forecast?.lead_seconds || 0)} seconds earlier. This is a measurement of light, not of thought.` : 'No recording is on disk.' },
     { t: 'Down to atoms', s: 'L7', sys: 'mol-0', mult: 1.6, x: `A glutamate receptor, the protein that receives most fast excitatory signals. One structure was measured in rat by X-ray diffraction. The other is a model's prediction for the human protein, dimmer where the model is less sure. Neither has a position in any brain yet: linking molecules to cells is open work.` },
   ].filter((st) => !st.sys || SYS.has(st.sys));
 }
@@ -681,11 +782,14 @@ function showStep(k) {
 function endJourney() { $('journey').hidden = true; jAt = -1; if (activity?.playing) togglePlay(); }
 
 // ------------------------------------------------------------------ chrome
-function closeAll() { $('search').hidden = true; $('gapmap').hidden = true; $('layers-panel').hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false'); }
+function closeAll() { $('search').hidden = true; $('gapmap').hidden = true; $('structure').hidden = true; $('layers-panel').hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false'); }
 $('btn-search').addEventListener('click', openSearch);
 $('btn-layers').addEventListener('click', () => { const p = $('layers-panel'); const open = p.hidden; closeAll(); p.hidden = !open; $('btn-layers').setAttribute('aria-expanded', String(open)); if (open) $('evidence').hidden = true; });
 $('btn-gaps').addEventListener('click', () => { closeAll(); $('gapmap').hidden = false; });
 $('gap-close').addEventListener('click', () => { $('gapmap').hidden = true; });
+$('btn-structure').addEventListener('click', () => { closeAll(); $('structure').hidden = false; });
+$('st-close').addEventListener('click', () => { $('structure').hidden = true; });
+$('structure').addEventListener('click', (e) => { if (e.target === $('structure')) $('structure').hidden = true; });
 $('gapmap').addEventListener('click', (e) => { if (e.target === $('gapmap')) $('gapmap').hidden = true; });
 $('ev-close').addEventListener('click', deselect);
 $('mode-flag').addEventListener('click', () => setMode('flag'));
@@ -725,7 +829,7 @@ async function boot() {
   for (const s of A.systems) SYS.set(s.id, s);
   for (const L of A.layers) setupLayer(L);
   for (const Ln of A.lines) setupLines(Ln);
-  setupBoxes(); buildLabels(); buildRail(); buildSystems(); buildLayersPanel(); buildGapMap(); buildIndex(); buildJourney();
+  setupBoxes(); buildLabels(); buildRail(); buildSystems(); buildLayersPanel(); buildGapMap(); buildIndex(); buildStructure(); buildJourney();
   $('counts').textContent = `${fmtN(A.counts.stars)} stars · ${fmtN(A.counts.records_total)} records`;
   $('intro-facts').textContent = `${fmtN(A.counts.stars)} stars from ${fmtN(A.counts.records_total)} validated records. ${fmtN(A.counts.by_flag.MEASURED || 0)} measured, ${fmtN(A.counts.by_flag.PREDICTED || 0)} predicted, ${fmtN(A.counts.by_flag.MODELED || 0)} modeled, ${A.counts.by_flag.GAP || 0} marked as gaps.`;
   setScale('ALL', false);
