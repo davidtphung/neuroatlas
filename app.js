@@ -699,6 +699,49 @@ $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') chooseResult(resSel);
 });
 
+// ------------------------------------------------------------------ improvement log view
+function buildLog() {
+  const G = A.improvements; if (!G) { $('btn-log').hidden = true; return; }
+  const F = G.fetches, sc = F.scout;
+  const totalReq = F.by_day.reduce((a, d) => a + d[1], 0);
+  $('lg-sub').textContent = G.note;
+  const body = $('lg-body'); body.replaceChildren();
+  const card = (b, t) => h('div', { class: 'st-card' }, h('b', {}, b), h('span', {}, t));
+  const last = G.cycles.find((c) => c.records != null) || {};
+  body.append(h('div', { class: 'st-env' },
+    card(`${G.cycles.length} cycles`, `${G.cycles_ok} passed, ${G.cycles_failed} failed and rolled back`),
+    card(`${fmtN(last.records || 0)} records`, `${last.errors === 0 ? '0 validation errors' : (last.errors ?? '?') + ' validation errors'} at the last logged cycle`),
+    card(`${fmtN(totalReq)} logged requests`, `${F.ingest.length} ingested sources, ${fmtN(sc.requests)} source-search requests`),
+    card(`${sc.refused_by_robots} refusals obeyed`, 'requests not sent because robots rules said no'),
+    card(`${G.decisions.total} decisions`, 'each recorded with its reason')));
+  const maxDay = Math.max(1, ...F.by_day.map((d) => d[1]));
+  body.append(h('h3', {}, 'Requests per day'),
+    h('div', { class: 'lg-days' }, F.by_day.map(([day, n]) => h('div', { class: 'lg-day', title: `${day}: ${n} requests` },
+      h('i', { style: `height:${Math.max(3, Math.round(60 * n / maxDay))}px` }), h('small', {}, day.slice(5)), h('small', {}, String(n))))));
+  const delta = (v, good) => v == null || v === 0 ? '' : h('span', { class: 'lg-d ' + ((v > 0) === good ? 'up' : 'dn') }, (v > 0 ? '+' : '') + fmtN(v));
+  body.append(h('h3', {}, 'Cycles, newest first'),
+    h('div', { class: 'lg-rows' }, G.cycles.map((c) => h('div', { class: 'lg-row' + (c.status === 'OK' ? '' : ' bad') },
+      h('span', { class: 'lg-t' }, (c.at || '').replace('T', ' ').replace('Z', ' UTC')),
+      h('span', { class: 'lg-s' }, c.status === 'OK' ? 'passed' : 'failed' + (c.failed_step ? ' at ' + c.failed_step : '')),
+      h('span', { class: 'lg-n' }, c.note || 'no note'),
+      h('span', { class: 'lg-m' }, c.records != null ? [fmtN(c.records), ' records ', delta(c.d_records, true)] : ''),
+      h('span', { class: 'lg-m' }, c.unknown_cells != null ? [String(c.unknown_cells), ' unassessed ', delta(c.d_unknown, false)] : '')))));
+  body.append(h('h3', {}, 'What was fetched'),
+    h('p', { class: 'dim' }, `Source search: ${fmtN(sc.requests)} requests to ${sc.hosts} hosts, ${fmtN(sc.saved)} pages saved, ${sc.refused_by_robots} not sent because of robots rules, ${sc.http_errors} refused or failed by the server, ${sc.withdrawn} snapshots later removed as unused. Reading notes: ${fmtN(F.reading.requests)} requests across ${F.reading.topics.length} topics.`),
+    h('div', { class: 'lg-rows' }, F.ingest.map((s) => h('div', { class: 'lg-row src' },
+      h('span', { class: 'lg-t' }, (s.last || '').replace('T', ' ').replace('Z', ' UTC')),
+      h('span', { class: 'lg-s' }, s.source),
+      h('span', { class: 'lg-n' }, s.hosts.join(', ')),
+      h('span', { class: 'lg-m' }, `${s.requests} files`),
+      h('span', { class: 'lg-m' }, s.bytes > 1e6 ? (s.bytes / 1e6).toFixed(1) + ' MB' : Math.round(s.bytes / 1e3) + ' kB')))));
+  body.append(h('h3', {}, 'Latest decisions'),
+    h('div', { class: 'lg-rows' }, G.decisions.latest.map((d) => h('div', { class: 'lg-row dec' },
+      h('span', { class: 'lg-t' }, d.date), h('span', { class: 'lg-s' }, d.id), h('span', { class: 'lg-n' }, d.decision)))));
+  body.append(h('h3', {}, 'Roles'),
+    h('p', { class: 'dim' }, 'These are roles a session takes on, not programs that keep running.'),
+    h('div', { class: 'st-env' }, G.roles.map((r) => card(r.name, r.does))));
+}
+
 // ------------------------------------------------------------------ data structure view
 function findStar(id) { for (const L of LAYERS) { const i = L.ids ? L.ids.indexOf(id) : L.record === id ? 0 : -1; if (i >= 0) return { L, i }; } return null; }
 function buildStructure() {
@@ -920,7 +963,7 @@ function journeyTrack(st) {
 }
 
 // ------------------------------------------------------------------ chrome
-const SHEETS = ['search', 'gapmap', 'structure', 'layers-panel', 'sound-panel'];
+const SHEETS = ['search', 'gapmap', 'structure', 'implog', 'layers-panel', 'sound-panel'];
 const anyOpen = () => SHEETS.some((id) => !$(id).hidden);
 function closeAll() { for (const id of SHEETS) $(id).hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false'); $('btn-music').setAttribute('aria-expanded', 'false'); }
 $('btn-search').addEventListener('click', openSearch);
@@ -928,6 +971,9 @@ $('btn-layers').addEventListener('click', () => { const p = $('layers-panel'); c
 $('btn-gaps').addEventListener('click', () => { closeAll(); $('gapmap').hidden = false; sfx('panel-open'); });
 $('gap-close').addEventListener('click', () => { $('gapmap').hidden = true; sfx('panel-close'); });
 $('btn-structure').addEventListener('click', () => { closeAll(); $('structure').hidden = false; sfx('panel-open'); });
+$('btn-log').addEventListener('click', () => { closeAll(); $('implog').hidden = false; sfx('panel-open'); });
+$('lg-close').addEventListener('click', () => { $('implog').hidden = true; sfx('panel-close'); });
+$('implog').addEventListener('click', (e) => { if (e.target === $('implog')) $('implog').hidden = true; });
 $('st-close').addEventListener('click', () => { $('structure').hidden = true; sfx('panel-close'); });
 $('structure').addEventListener('click', (e) => { if (e.target === $('structure')) $('structure').hidden = true; });
 $('gapmap').addEventListener('click', (e) => { if (e.target === $('gapmap')) $('gapmap').hidden = true; });
@@ -969,7 +1015,7 @@ async function boot() {
   for (const s of A.systems) SYS.set(s.id, s);
   for (const L of A.layers) setupLayer(L);
   for (const Ln of A.lines) setupLines(Ln);
-  setupBoxes(); buildLabels(); buildRail(); buildSystems(); buildLayersPanel(); buildGapMap(); buildIndex(); buildStructure(); buildJourney();
+  setupBoxes(); buildLabels(); buildRail(); buildSystems(); buildLayersPanel(); buildGapMap(); buildIndex(); buildStructure(); buildLog(); buildJourney();
   $('counts').textContent = `${fmtN(A.counts.stars)} stars · ${fmtN(A.counts.records_total)} records`;
   $('intro-facts').textContent = `${fmtN(A.counts.stars)} stars from ${fmtN(A.counts.records_total)} validated records. ${fmtN(A.counts.by_flag.MEASURED || 0)} measured, ${fmtN(A.counts.by_flag.PREDICTED || 0)} predicted, ${fmtN(A.counts.by_flag.MODELED || 0)} modeled, ${A.counts.by_flag.GAP || 0} marked as gaps.`;
   setScale('ALL', false);
