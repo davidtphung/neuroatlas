@@ -215,6 +215,7 @@ function camEye() {
 function flyTo(t, d, opts = {}) {
   const to = { t: t.slice(), d, yaw: opts.yaw ?? cam.yaw, pitch: opts.pitch ?? cam.pitch };
   if (REDUCED || opts.instant) { Object.assign(cam, to, { fly: null }); return; }
+  if (!opts.quiet) sfx('fly', { gap: 700, gain: 0.8 });
   cam.fly = { from: { t: cam.t.slice(), d: cam.d, yaw: cam.yaw, pitch: cam.pitch }, to, t0: performance.now(), dur: opts.dur || 1800 };
 }
 function stepFly(now) {
@@ -374,8 +375,9 @@ addEventListener('resize', resize);
 addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName || '');
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); return; }
-  if (e.key === 'Escape') { closeAll(); return; }
+  if (e.key === 'Escape') { if (anyOpen()) sfx('panel-close'); closeAll(); return; }
   if (typing) return;
+  if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey) { setSound(!snd.on); return; }
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   if (e.key === ']' || e.key === '[') { const i = STOPS.findIndex((s) => s.id === scale); const j = Math.max(0, Math.min(STOPS.length - 1, i + (e.key === ']' ? 1 : -1))); setScale(STOPS[j].id, true); }
 });
@@ -396,6 +398,7 @@ function buildRail() {
 }
 const SHORT = { L0: 'Whole brain', L1: 'Regions', L2: 'Tracts', L3: 'Circuits', L4: 'Cells', L5: 'Synapses', L6: 'Molecules', L7: 'Atoms' };
 function setScale(id, fly) {
+  if (id !== scale) sfx('scale', { rate: 2 ** ((SCALE_SEMIS[id] ?? 0) / 12) });
   scale = id;
   for (const b of $('rail').children) { const on = b.dataset.s === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
   if (fly) { const home = SYS.has(HOME[id]) ? HOME[id] : id === 'L1' ? 'mouse' : null; if (id === 'ALL' || !home || !SYS.has(home)) overview(); else flyToSystem(home); }
@@ -442,7 +445,7 @@ async function loadActivity() {
   $('timebar').hidden = false; const r = $('t-range'); r.max = m.frames - 1;
   const total = m.timesteps_total;
   for (const c of m.conditions) $('t-bands').append(h('i', { style: `width:${((c.end - c.start) / total) * 100}%`, class: c.held_out ? 'held' : '', title: c.name }));
-  r.addEventListener('input', () => setFrame(+r.value));
+  r.addEventListener('input', () => { setFrame(+r.value); sfx('scrub', { gap: 70 }); });
   $('t-play').addEventListener('click', togglePlay);
   $('t-go').addEventListener('click', () => setScale('T', true));
   setFrame(0);
@@ -478,7 +481,7 @@ function setFrame(f) {
     : `MEASURED calcium fluorescence, one larval zebrafish${stim}`;
   if (selected && selected.L === activity.L) drawTrace();
 }
-function togglePlay() { if (!activity) return; activity.playing = !activity.playing; $('t-play').textContent = activity.playing ? '❚❚' : '▶'; $('t-play').setAttribute('aria-label', activity.playing ? 'Pause' : 'Play recorded activity'); }
+function togglePlay() { if (!activity) return; activity.playing = !activity.playing; if (activity.playing && snd.fx) startLoop('time-loop', SND_LEVEL.time, snd.fxOut); else stopLoop('time-loop'); $('t-play').textContent = activity.playing ? '❚❚' : '▶'; $('t-play').setAttribute('aria-label', activity.playing ? 'Pause' : 'Play recorded activity'); }
 function stepActivity(now) {
   if (!activity || !activity.playing || now - activity.last < 60) return;
   activity.last = now; setFrame(activity.frame + 1 >= activity.meta.frames ? 0 : activity.frame + 1);
@@ -511,7 +514,7 @@ async function fetchRecord(id) {
   try { group = await recCache.get(key); } catch (e) { recCache.delete(key); throw e; }
   return exp ? { ...group, trace_index: Number(id.split(':').pop()) } : group[id] || null;
 }
-function deselect() { selected = null; hiLines.n = 0; $('evidence').hidden = true; }
+function deselect() { if (selected) sfx('deselect'); selected = null; hiLines.n = 0; $('evidence').hidden = true; }
 function setHighlight(L, i) {
   hiLines.n = 0;
   const Ln = LINES.find((l) => l.points_layer === L.id); if (!Ln) return;
@@ -522,6 +525,7 @@ function setHighlight(L, i) {
   hiLines.n = xyz.length / 3;
 }
 async function select(L, i) {
+  if (!selected || selected.L !== L || selected.i !== i) sfx('select');
   selected = { L, i }; setHighlight(L, i);
   $('layers-panel').hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false');
   const body = $('ev-body'), sys = SYS.get(L.system), id = starId(L, i);
@@ -676,7 +680,7 @@ function buildIndex() {
   for (const s of A.systems) INDEX.push({ label: s.label, sub: 'system', sys: s.id });
   for (const L of LAYERS) if (L.labels) for (let i = 0; i < L.n; i++) INDEX.push({ label: L.labels[i], sub: `${L.scale} · ${SYS.get(L.system).species}`, L, i });
 }
-function openSearch() { closeAll(); $('search').hidden = false; $('q').value = ''; runSearch(); $('q').focus(); }
+function openSearch() { closeAll(); sfx('panel-open'); $('search').hidden = false; $('q').value = ''; runSearch(); $('q').focus(); }
 function runSearch() {
   const q = $('q').value.trim().toLowerCase(); resSel = 0;
   resItems = (q ? INDEX.filter((e) => e.label && e.label.toLowerCase().includes(q)) : INDEX.filter((e) => e.sys)).slice(0, 40);
@@ -775,20 +779,156 @@ function showStep(k) {
   jAt = Math.max(0, Math.min(J.length - 1, k)); const st = J[jAt];
   $('journey').hidden = false; $('j-step').textContent = `Journey · ${jAt + 1} of ${J.length}`; $('j-title').textContent = st.t; $('j-text').textContent = st.x;
   $('j-prev').disabled = jAt === 0; $('j-next').textContent = jAt === J.length - 1 ? 'Explore' : 'Next';
+  sfx('step'); snd.hush = performance.now() + 400; journeyTrack(st);
   deselect(); setScale(st.s, false);
   if (st.go) st.go(); else flyToSystem(st.sys, { mult: st.mult, dur: 2400 });
   if (activity && !!st.play !== activity.playing) togglePlay();
 }
 function endJourney() { $('journey').hidden = true; jAt = -1; if (activity?.playing) togglePlay(); }
 
+// ------------------------------------------------------------------ sound
+// Off until the visitor turns it on with the Sound button or the M key. Before that no audio file is
+// requested and no audio context exists. The music and sounds are composed; they do not encode data.
+const snd = {
+  on: false, ctx: null, master: null, fxOut: null, bedOut: null, musOut: null, man: null, buf: new Map(), loops: new Map(),
+  vol: 0.6, fx: true, bed: true, follow: true, music: true, track: 0, el: null, last: {}, hush: 0, loading: null,
+};
+const SND_LEVEL = { fx: 0.8, bed: 0.55, bedUnderMusic: 0.2, music: 0.9, time: 0.6 };
+const SCALE_SEMIS = { ALL: -5, L0: 0, L1: 2, L2: 4, L3: 7, L4: 9, L5: 12, L6: 14, L7: 16, T: 19 };
+const fmtLen = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+async function initSound() {
+  try { snd.man = await loadJSON('audio', 'data/audio.json'); } catch (e) { snd.man = null; }
+  if (!snd.man || !(window.AudioContext || window.webkitAudioContext)) return;       // no audio in this build: no control
+  $('sound-group').hidden = false; $('intro-sound').hidden = false;
+  const tracks = snd.man.tracks || [];
+  if (!tracks.length) { $('mus-box').hidden = true; snd.music = false; if (snd.man.music_note) $('snd-note').textContent += ' ' + snd.man.music_note; }
+  $('mus-list').replaceChildren(...tracks.map((t, k) => h('button', { type: 'button', 'data-k': k, onclick: () => playTrack(k) }, h('span', {}, t.title), h('span', { class: 'mono' }, fmtLen(t.seconds)))));
+  $('btn-sound').addEventListener('click', () => setSound(!snd.on));
+  $('intro-sound').addEventListener('click', () => setSound(!snd.on));
+  $('snd-off').addEventListener('click', () => setSound(false));
+  $('btn-music').addEventListener('click', () => { const p = $('sound-panel'), open = p.hidden; closeAll(); p.hidden = !open; $('btn-music').setAttribute('aria-expanded', String(open)); if (open) $('evidence').hidden = true; sfx(open ? 'panel-open' : 'panel-close'); });
+  $('snd-vol').addEventListener('input', (e) => { snd.vol = e.target.value / 100; if (snd.master) snd.master.gain.setTargetAtTime(snd.vol, snd.ctx.currentTime, 0.05); });
+  $('snd-fx').addEventListener('change', (e) => { snd.fx = e.target.checked; if (!snd.fx) stopLoop('time-loop'); else if (activity?.playing) startLoop('time-loop', SND_LEVEL.time, snd.fxOut); });
+  $('snd-bed').addEventListener('change', (e) => { snd.bed = e.target.checked; snd.bed ? startLoop('bed-space', 1, snd.bedOut) : stopLoop('bed-space'); });
+  $('snd-follow').addEventListener('change', (e) => { snd.follow = e.target.checked; });
+  $('mus-play').addEventListener('click', () => (snd.music ? pauseMusic() : playTrack(snd.track)));
+  $('mus-prev').addEventListener('click', () => playTrack((snd.track + tracks.length - 1) % tracks.length));
+  $('mus-next').addEventListener('click', () => playTrack((snd.track + 1) % tracks.length));
+  document.addEventListener('visibilitychange', () => {
+    if (!snd.on || !snd.ctx) return;
+    if (document.hidden) { snd.ctx.suspend(); snd.el?.pause(); } else { snd.ctx.resume(); if (snd.music && snd.el?.src) snd.el.play().catch(() => {}); }
+  });
+  renderSound();
+}
+function renderSound() {
+  const b = $('btn-sound'); b.textContent = snd.on ? 'Sound on' : 'Sound off'; b.setAttribute('aria-pressed', String(snd.on));
+  b.title = snd.on ? 'Sound is on. Click or press M to turn it off.' : 'Sound is off. Click or press M to turn it on.';
+  const i = $('intro-sound'); i.textContent = snd.on ? 'Sound is on. Turn it off' : 'Sound is off. Turn it on'; i.setAttribute('aria-pressed', String(snd.on));
+  $('btn-music').hidden = !snd.on; $('sound-sep').hidden = !snd.on;
+  if (!snd.on) { $('sound-panel').hidden = true; $('btn-music').setAttribute('aria-expanded', 'false'); }
+  const tracks = snd.man?.tracks || [], t = tracks[snd.track];
+  for (const el of $('mus-list').children) el.classList.toggle('on', snd.on && snd.music && +el.dataset.k === snd.track);
+  $('mus-now').textContent = t ? (snd.music ? 'Playing: ' : 'Paused: ') + t.title : '';
+  $('mus-play').textContent = snd.music ? '❚❚' : '▶'; $('mus-play').setAttribute('aria-label', snd.music ? 'Pause music' : 'Play music');
+}
+async function loadSounds() {
+  const names = [...Object.keys(snd.man.sfx || {}), ...Object.keys(snd.man.loops || {})];
+  await Promise.all(names.map(async (name) => {
+    try {
+      const bytes = await loadBytes('sfx-' + name, `audio/sfx/${name}.mp3`);
+      snd.buf.set(name, await snd.ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)));
+    } catch (e) { console.warn('sound not loaded: ' + name); }
+  }));
+}
+async function setSound(on) {
+  if (!snd.man || on === snd.on) return;
+  snd.on = on; renderSound();
+  if (!on) {
+    const c = snd.ctx; if (!c) return;
+    snd.master.gain.setTargetAtTime(0, c.currentTime, 0.06);
+    setTimeout(() => { if (!snd.on) { snd.el?.pause(); for (const name of [...snd.loops.keys()]) stopLoop(name, true); c.suspend(); } }, 350);
+    return;
+  }
+  if (!snd.ctx) {
+    const c = (snd.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    const g = (to, v) => { const n = c.createGain(); n.gain.value = v; n.connect(to); return n; };
+    snd.master = g(c.destination, 0);
+    snd.fxOut = g(snd.master, SND_LEVEL.fx); snd.bedOut = g(snd.master, SND_LEVEL.bed); snd.musOut = g(snd.master, 0);
+    snd.loading = loadSounds();
+  }
+  await snd.ctx.resume();
+  snd.master.gain.cancelScheduledValues(snd.ctx.currentTime); snd.master.gain.setTargetAtTime(snd.vol, snd.ctx.currentTime, 0.25);
+  await snd.loading;
+  if (!snd.on) return;
+  sfx('on');
+  if (snd.bed) startLoop('bed-space', 1, snd.bedOut);
+  if (snd.fx && activity?.playing) startLoop('time-loop', SND_LEVEL.time, snd.fxOut);
+  if (snd.music && (snd.man.tracks || []).length) playTrack(snd.track);
+}
+function sfx(name, opts = {}) {
+  if (!snd.on || !snd.fx || !snd.ctx) return;
+  const b = snd.buf.get(name), now = performance.now(); if (!b) return;
+  if (name !== 'step' && name !== 'on' && now < snd.hush) return;
+  if (now - (snd.last[name] || 0) < (opts.gap ?? 90)) return;
+  snd.last[name] = now;
+  const src = snd.ctx.createBufferSource(), g = snd.ctx.createGain();
+  src.buffer = b; src.playbackRate.value = opts.rate || 1; g.gain.value = opts.gain ?? 1;
+  src.connect(g).connect(snd.fxOut); src.start();
+}
+function startLoop(name, level, out) {
+  if (!snd.on || !snd.ctx || snd.loops.has(name)) return;
+  const b = snd.buf.get(name), L = snd.man.loops?.[name]; if (!b || !L) return;
+  const src = snd.ctx.createBufferSource(), g = snd.ctx.createGain(), t = snd.ctx.currentTime;
+  src.buffer = b; src.loop = true; src.loopStart = L.loop_start_seconds; src.loopEnd = L.loop_start_seconds + L.period_seconds;
+  g.gain.value = 0; g.gain.setTargetAtTime(level, t, name === 'bed-space' ? 1.2 : 0.15);
+  src.connect(g).connect(out); src.start(t, L.loop_start_seconds);
+  snd.loops.set(name, { src, g });
+}
+function stopLoop(name, now) {
+  const L = snd.loops.get(name); if (!L) return; snd.loops.delete(name);
+  const t = snd.ctx.currentTime, tc = now ? 0.01 : name === 'bed-space' ? 0.6 : 0.12;
+  L.g.gain.cancelScheduledValues(t); L.g.gain.setTargetAtTime(0, t, tc); L.src.stop(t + tc * 6 + 0.05);
+}
+function duckBed() { if (snd.ctx) snd.bedOut.gain.setTargetAtTime(snd.music && snd.el && !snd.el.paused ? SND_LEVEL.bedUnderMusic : SND_LEVEL.bed, snd.ctx.currentTime, 1.5); }
+function playTrack(k) {
+  const tracks = snd.man?.tracks || []; if (!snd.on || !snd.ctx || !tracks.length) return;
+  if (!snd.el) {
+    snd.el = new Audio(); snd.el.preload = 'none';
+    snd.ctx.createMediaElementSource(snd.el).connect(snd.musOut);
+    snd.el.addEventListener('ended', () => playTrack((snd.track + 1) % tracks.length));
+    snd.el.addEventListener('error', () => { snd.music = false; renderSound(); duckBed(); });
+  }
+  const same = k === snd.track && snd.el.src && !snd.el.ended, t = snd.ctx.currentTime;
+  snd.track = k; snd.music = true; renderSound();
+  const begin = () => {
+    if (!snd.on || !snd.music || snd.track !== k) return;
+    if (!same) snd.el.src = `audio/tracks/${tracks[k].file}`;
+    snd.el.play().then(() => { snd.musOut.gain.cancelScheduledValues(snd.ctx.currentTime); snd.musOut.gain.setTargetAtTime(SND_LEVEL.music, snd.ctx.currentTime, 0.5); duckBed(); })
+      .catch(() => { snd.music = false; renderSound(); duckBed(); });
+  };
+  if (same || snd.el.paused) begin(); else { snd.musOut.gain.setTargetAtTime(0, t, 0.25); setTimeout(begin, 900); }
+}
+function pauseMusic() {
+  snd.music = false; renderSound(); if (!snd.el || !snd.ctx) return;
+  snd.musOut.gain.setTargetAtTime(0, snd.ctx.currentTime, 0.2);
+  setTimeout(() => { if (!snd.music) { snd.el.pause(); duckBed(); } }, 700);
+}
+function journeyTrack(st) {
+  const tracks = snd.man?.tracks || []; if (!snd.on || !snd.music || !snd.follow || tracks.length < 4) return;
+  const k = st.sys === 'zapbench' ? 2 : st.sys?.startsWith('mol-') ? 3 : st.sys === 'h01' || st.sys === 'mouse' ? 1 : 0;
+  if (k !== snd.track) playTrack(k);
+}
+
 // ------------------------------------------------------------------ chrome
-function closeAll() { $('search').hidden = true; $('gapmap').hidden = true; $('structure').hidden = true; $('layers-panel').hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false'); }
+const SHEETS = ['search', 'gapmap', 'structure', 'layers-panel', 'sound-panel'];
+const anyOpen = () => SHEETS.some((id) => !$(id).hidden);
+function closeAll() { for (const id of SHEETS) $(id).hidden = true; $('btn-layers').setAttribute('aria-expanded', 'false'); $('btn-music').setAttribute('aria-expanded', 'false'); }
 $('btn-search').addEventListener('click', openSearch);
-$('btn-layers').addEventListener('click', () => { const p = $('layers-panel'); const open = p.hidden; closeAll(); p.hidden = !open; $('btn-layers').setAttribute('aria-expanded', String(open)); if (open) $('evidence').hidden = true; });
-$('btn-gaps').addEventListener('click', () => { closeAll(); $('gapmap').hidden = false; });
-$('gap-close').addEventListener('click', () => { $('gapmap').hidden = true; });
-$('btn-structure').addEventListener('click', () => { closeAll(); $('structure').hidden = false; });
-$('st-close').addEventListener('click', () => { $('structure').hidden = true; });
+$('btn-layers').addEventListener('click', () => { const p = $('layers-panel'); const open = p.hidden; closeAll(); p.hidden = !open; $('btn-layers').setAttribute('aria-expanded', String(open)); if (open) $('evidence').hidden = true; sfx(open ? 'panel-open' : 'panel-close'); });
+$('btn-gaps').addEventListener('click', () => { closeAll(); $('gapmap').hidden = false; sfx('panel-open'); });
+$('gap-close').addEventListener('click', () => { $('gapmap').hidden = true; sfx('panel-close'); });
+$('btn-structure').addEventListener('click', () => { closeAll(); $('structure').hidden = false; sfx('panel-open'); });
+$('st-close').addEventListener('click', () => { $('structure').hidden = true; sfx('panel-close'); });
 $('structure').addEventListener('click', (e) => { if (e.target === $('structure')) $('structure').hidden = true; });
 $('gapmap').addEventListener('click', (e) => { if (e.target === $('gapmap')) $('gapmap').hidden = true; });
 $('ev-close').addEventListener('click', deselect);
@@ -837,7 +977,8 @@ async function boot() {
   const fromLink = readHash(); booted = true;
   if (fromLink) { $('intro').hidden = true; document.body.classList.remove('pre'); } else flyTo([0, 0, -8], 150, { yaw: 0.55, pitch: 0.3, dur: 5000 });
   await loadActivity();
-  window.__atlas = { A, LAYERS, LINES, cam, setScale, flyToSystem, select, pick, project, pointOf };
+  await initSound();
+  window.__atlas = { A, LAYERS, LINES, cam, setScale, flyToSystem, select, pick, project, pointOf, snd };
   requestAnimationFrame(frame);
 }
 boot();

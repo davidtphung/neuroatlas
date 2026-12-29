@@ -39,6 +39,11 @@
     <span class="sep"></span>
     <a class="navlink" href="data/sources.html">Sources</a>
   </div>
+  <div class="pill group" id="sound-group" hidden>
+    <button id="btn-sound" type="button" aria-pressed="false" title="Sound is off. Click or press M to turn it on.">Sound off</button>
+    <span class="sep" id="sound-sep" hidden></span>
+    <button id="btn-music" type="button" aria-expanded="false" aria-controls="sound-panel" hidden>Music</button>
+  </div>
   <button id="btn-journey" class="pill solid" type="button">Journey</button>
 </nav>
 
@@ -53,6 +58,25 @@
   </div>
   <div id="legend" class="legend"></div>
   <div id="layer-list" class="layer-list"></div>
+</section>
+
+<section id="sound-panel" class="panel pop sound" hidden aria-label="Sound">
+  <div class="panel-head"><h2>Sound</h2><button id="snd-off" type="button" class="ghost">Turn off</button></div>
+  <label class="snd-row"><span>Volume</span><input id="snd-vol" type="range" min="0" max="100" value="60" step="1" aria-label="Volume"></label>
+  <div id="mus-box">
+    <div class="snd-row"><span id="mus-now" class="dim" aria-live="polite"></span>
+      <span class="snd-btns">
+        <button id="mus-prev" type="button" aria-label="Previous track">‹</button>
+        <button id="mus-play" type="button" aria-label="Pause music">❚❚</button>
+        <button id="mus-next" type="button" aria-label="Next track">›</button>
+      </span>
+    </div>
+    <div id="mus-list" class="mus-list"></div>
+    <label class="snd-check"><input id="snd-follow" type="checkbox" checked> Change track with the journey</label>
+  </div>
+  <label class="snd-check"><input id="snd-bed" type="checkbox" checked> Ambience</label>
+  <label class="snd-check"><input id="snd-fx" type="checkbox" checked> Interface sounds</label>
+  <p class="dim snd-note" id="snd-note">Music and sounds were composed for this site. They are not made from the data.</p>
 </section>
 
 <aside id="evidence" class="panel drawer" hidden aria-label="Evidence">
@@ -129,6 +153,7 @@
     <button id="intro-start" type="button" class="solid big">Start the journey</button>
     <button id="intro-skip" type="button" class="big">Skip to explorer</button>
   </div>
+  <button id="intro-sound" type="button" class="ghost" aria-pressed="false" hidden>Sound is off. Turn it on</button>
   <p class="fine">Every star is a record with a source. There are no decorative stars. Dark space is where nothing has been measured or nothing has been ingested yet.</p>
 </section>
 

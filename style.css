@@ -186,3 +186,20 @@ body.pre #labels, body.pre .systems, body.pre .dock, body.pre .bar { opacity: 0;
 .st-table { width: 100%; border-collapse: collapse; font-size: 13px; } .st-table td, .st-table th { text-align: left; padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .st-table th { color: var(--dim); font-weight: 500; font-size: 12px; } .st-table .chip { margin-right: 8px; }
 @media (max-width: 760px) { .st-fields { grid-template-columns: 1fr; } .st-link { grid-template-columns: 1fr; gap: 2px; } }
+
+/* sound: off until the visitor turns it on */
+#btn-sound[aria-pressed="true"] { color: #fff; }
+#btn-sound[aria-pressed="false"] { color: var(--dim); }
+.sound { width: 320px; }
+.snd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12.5px; }
+.snd-row input[type=range] { flex: 1; accent-color: #fff; min-width: 0; }
+.snd-btns { display: flex; gap: 2px; flex: none; }
+.snd-btns button { min-width: 32px; }
+.mus-list { display: flex; flex-direction: column; gap: 1px; margin: 4px 0 8px; }
+.mus-list button { display: flex; justify-content: space-between; gap: 12px; text-align: left; padding: 7px 9px; color: var(--dim); }
+.mus-list button .mono { color: var(--faint); }
+.mus-list button.on { color: #fff; background: rgba(255,255,255,.1); }
+.snd-check { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12.5px; cursor: pointer; }
+.snd-check input { accent-color: #fff; margin: 0; }
+.snd-note { font-size: 11.5px; margin-top: 10px; }
+@media (max-width: 760px) { .sound { width: auto; } .bar.tr { top: 60px; left: 8px; right: 8px; flex-wrap: wrap; justify-content: flex-end; } .pop { top: 168px; } }
