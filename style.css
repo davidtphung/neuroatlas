@@ -216,3 +216,6 @@ body.pre #labels, body.pre .systems, body.pre .dock, body.pre .bar { opacity: 0;
 .lg-s { font-weight: 600; } .lg-row.bad .lg-s { color: var(--gap); }
 .lg-d { margin-left: 4px; font-weight: 600; } .lg-d.up { color: #7fd6a0; } .lg-d.dn { color: var(--gap); }
 @media (max-width: 820px) { .lg-row, .lg-row.dec { grid-template-columns: 1fr; gap: 2px; } .lg-m { text-align: left; } }
+
+.cue { display: flex; gap: 8px; align-items: flex-start; padding: 8px 2px 10px; font-size: 12.5px; line-height: 1.4; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.cue input { margin-top: 2px; } .cue b { color: #fff; font-weight: 600; }

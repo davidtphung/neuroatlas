@@ -91,17 +91,26 @@ function program(vs, fs) {
 }
 const PT = program(`#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; layout(location=2) in float aVal; layout(location=3) in float aSize;
-uniform mat4 uVP; uniform float uPx; uniform float uAlpha; uniform float uMinPx;
-out vec3 vCol; out float vA;
+uniform mat4 uVP; uniform float uPx; uniform float uAlpha; uniform float uMinPx; uniform float uFocus; uniform float uCues; uniform float uScale; uniform float uIn;
+out vec3 vCol; out float vA; out float vBlur;
 void main(){ vec4 p = uVP * vec4(aPos, 1.0); gl_Position = p;
   float s = aSize * uPx / max(p.w, 0.0001);
-  gl_PointSize = clamp(s, uMinPx, 56.0);
-  vCol = aCol; vA = uAlpha * aVal * clamp(s / uMinPx, 0.5, 1.0); }`,
+  // Depth cues, a display choice (see the Layers panel). rel is distance from the focus plane, in focus distances.
+  // uScale is the radius of the brain in view (uIn = 1), or the focus distance when no single brain is in view (uIn = 0).
+  float rel = (p.w - uFocus) / max(uScale, 0.0001);
+  float haze = uCues * smoothstep(mix(0.35, -0.1, uIn), mix(3.0, 1.3, uIn), rel);                 // far points only
+  float blur = uCues * clamp(abs(rel) * mix(0.5, 0.75, uIn) - mix(0.35, 0.4, uIn), 0.0, 0.9);     // both sides of the focus
+  float grow = 1.0 + blur;
+  gl_PointSize = clamp(s * grow, uMinPx, 56.0);
+  vec3 grey = vec3(dot(aCol, vec3(0.299, 0.587, 0.114)));
+  vCol = mix(aCol, grey, 0.35 * haze);                           // hue stays readable: at most 35 percent
+  vBlur = clamp(blur, 0.0, 1.0);
+  vA = uAlpha * aVal * clamp(s / uMinPx, 0.5, 1.0) * (1.0 - 0.5 * haze) / grow; }`,
 `#version 300 es
-precision mediump float; in vec3 vCol; in float vA; uniform int uKind; out vec4 o;
+precision mediump float; in vec3 vCol; in float vA; in float vBlur; uniform int uKind; out vec4 o;
 void main(){ vec2 c = gl_PointCoord * 2.0 - 1.0; float r = length(c); if (r > 1.0) discard;
   float a = uKind == 1 ? smoothstep(0.14, 0.0, abs(r - 0.76)) + 0.10 * (1.0 - r)
-                       : exp(-r * r * 5.0) * 0.75 + 0.9 * smoothstep(0.38, 0.0, r);
+                       : mix(exp(-r * r * 5.0) * 0.75 + 0.9 * smoothstep(0.38, 0.0, r), exp(-r * r * 2.2) * 1.1, vBlur);
   o = vec4(vCol * a * vA, 1.0); }`);
 const LN = program(`#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in float aA; uniform mat4 uVP; out float vA;
@@ -110,7 +119,7 @@ void main(){ gl_Position = uVP * vec4(aPos, 1.0); vA = aA; }`,
 precision mediump float; in float vA; uniform vec3 uCol; uniform float uAlpha; out vec4 o;
 void main(){ o = vec4(uCol * vA * uAlpha, 1.0); }`);
 const U = (p, n) => gl.getUniformLocation(p, n);
-const uPT = { vp: U(PT, 'uVP'), px: U(PT, 'uPx'), alpha: U(PT, 'uAlpha'), kind: U(PT, 'uKind'), minPx: U(PT, 'uMinPx') };
+const uPT = { vp: U(PT, 'uVP'), px: U(PT, 'uPx'), alpha: U(PT, 'uAlpha'), kind: U(PT, 'uKind'), minPx: U(PT, 'uMinPx'), focus: U(PT, 'uFocus'), cues: U(PT, 'uCues'), scale: U(PT, 'uScale'), inSys: U(PT, 'uIn') };
 const uLN = { vp: U(LN, 'uVP'), col: U(LN, 'uCol'), alpha: U(LN, 'uAlpha') };
 
 function buf(data, usage) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW); return b; }
@@ -126,6 +135,8 @@ let scale = 'ALL';
 let selected = null;        // {L, i}
 let activity = null;        // {bytes, meta, frame, playing}
 const cam = { t: [0, 0, 0], d: 150, yaw: 0.6, pitch: 0.28, fly: null };
+const cue = { scale: 150, inSys: 0, strength: 0 };
+let depthCues = true;   // display choice: dim far points and soften points away from the focus distance
 let DPR = 1, W = 1, H = 1, VP = new Float32Array(16), eye = [0, 0, 1];
 const SIZE_UNIT = 0.045;
 const FOV = (48 * Math.PI) / 180;
@@ -266,11 +277,21 @@ function frame(now) {
   if (hiLines.n) { gl.uniform3f(uLN.col, 1, 1, 1); gl.uniform1f(uLN.alpha, 0.9); gl.bindVertexArray(hiLines.vao); gl.drawArrays(gl.LINES, 0, hiLines.n); }
 
   gl.useProgram(PT); gl.uniformMatrix4fv(uPT.vp, false, VP);
-  gl.uniform1f(uPT.px, (canvas.height / 2) / Math.tan(FOV / 2));
+  gl.uniform1f(uPT.px, (canvas.height / 2) / Math.tan(FOV / 2)); gl.uniform1f(uPT.focus, cam.d);
+  // The cues fade out in wide views, where every system is far from the focus and dimming would hide them all.
+  // When the view is centered on one system and close to it, the cues are measured against that system's radius,
+  // so the far side of one brain dims and softens. Values ease between states to avoid a jump.
+  let inSys = 0, scaleT = cam.d, strengthT = Math.max(0, Math.min(1, (110 - cam.d) / 80));
+  for (const sy of A.systems) {
+    const dx = cam.t[0] - sy.pos[0], dy = cam.t[1] - sy.pos[1], dz = cam.t[2] - sy.pos[2];
+    if (dx * dx + dy * dy + dz * dz < sy.radius * sy.radius * 1.44 && cam.d < sy.radius * 8) { inSys = 1; scaleT = sy.radius; strengthT = 1; break; }
+  }
+  cue.scale += (scaleT - cue.scale) * 0.12; cue.inSys += (inSys - cue.inSys) * 0.12; cue.strength += (strengthT - cue.strength) * 0.12;
+  const cueStrength = cue.strength; gl.uniform1f(uPT.scale, cue.scale); gl.uniform1f(uPT.inSys, cue.inSys);
   for (const L of LAYERS) {
     L.alpha += (layerTarget(L) - L.alpha) * 0.12;
     if (L.alpha < 0.01) continue;
-    gl.uniform1f(uPT.alpha, L.alpha * L.base); gl.uniform1i(uPT.kind, L.ring ? 1 : 0); gl.uniform1f(uPT.minPx, (L.ring ? 9 : L.kind === 'voxel' ? 1.6 : 2.2) * DPR);
+    gl.uniform1f(uPT.alpha, L.alpha * L.base); gl.uniform1i(uPT.kind, L.ring ? 1 : 0); gl.uniform1f(uPT.cues, depthCues && !L.ring ? cueStrength : 0); gl.uniform1f(uPT.minPx, (L.ring ? 9 : L.kind === 'voxel' ? 1.6 : 2.2) * DPR);
     gl.bindVertexArray(L.vao); gl.drawArrays(gl.POINTS, 0, L.n);
   }
   gl.bindVertexArray(null);
@@ -971,6 +992,7 @@ $('btn-layers').addEventListener('click', () => { const p = $('layers-panel'); c
 $('btn-gaps').addEventListener('click', () => { closeAll(); $('gapmap').hidden = false; sfx('panel-open'); });
 $('gap-close').addEventListener('click', () => { $('gapmap').hidden = true; sfx('panel-close'); });
 $('btn-structure').addEventListener('click', () => { closeAll(); $('structure').hidden = false; sfx('panel-open'); });
+$('depth-cues').addEventListener('change', (e) => { depthCues = e.target.checked; writeHash(); });
 $('btn-log').addEventListener('click', () => { closeAll(); $('implog').hidden = false; sfx('panel-open'); });
 $('lg-close').addEventListener('click', () => { $('implog').hidden = true; sfx('panel-close'); });
 $('implog').addEventListener('click', (e) => { if (e.target === $('implog')) $('implog').hidden = true; });
@@ -992,6 +1014,7 @@ let booted = false;
 function writeHash() {
   if (!booted) return;
   const p = new URLSearchParams({ k: scale, t: cam.t.map((v) => v.toFixed(2)).join(','), d: cam.d.toFixed(2), y: cam.yaw.toFixed(3), p: cam.pitch.toFixed(3) });
+  if (!depthCues) p.set('dc', '0');
   history.replaceState(null, '', '#' + p.toString());
 }
 function readHash() {
@@ -999,6 +1022,7 @@ function readHash() {
   const p = new URLSearchParams(location.hash.slice(1)), t = (p.get('t') || '').split(',').map(Number), d = +p.get('d');
   if (t.length !== 3 || t.some(isNaN) || !(d > 0)) return false;
   cam.t = t; cam.d = d; cam.yaw = +p.get('y') || 0; cam.pitch = +p.get('p') || 0;
+  depthCues = p.get('dc') !== '0'; const dcb = $('depth-cues'); if (dcb) dcb.checked = depthCues;
   const k = p.get('k'); if (STOPS.some((s) => s.id === k)) setScale(k, false);
   return true;
 }
